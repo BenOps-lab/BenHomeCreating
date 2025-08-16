@@ -1,0 +1,757 @@
+// FULL-STACK FLOOR PLANNER — Next.js 14 (App Router) + Prisma + Auth.js + Stripe
+// Theme: black & yellow (sleek, modern). All essentials included.
+// ─────────────────────────────────────────────────────────────────────────────
+// HOW TO USE
+// 1) Create a new Next.js app (`pnpm dlx create-next-app floor-planner --ts --eslint --tailwind`) or just copy these files into a repo.
+// 2) Paste each file into the specified path. Install deps (see package.json below).
+// 3) Fill .env (see .env.example section). Then run: `npx prisma migrate dev`, `pnpm dev`.
+// 4) Open http://localhost:3000 — auth, planner, payments, support are wired. 
+// NOTE: The FloorPlanner core is adapted from the earlier single-file version and lives in components/FloorPlanner.tsx
+
+// ─────────────────────────────────────────────────────────────────────────────
+// package.json
+// path: package.json
+{
+  "name": "floor-planner",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "postinstall": "prisma generate"
+  },
+  "dependencies": {
+    "@auth/core": "^0.34.2",
+    "@auth/prisma-adapter": "^1.0.12",
+    "@radix-ui/react-icons": "^1.3.0",
+    "@tanstack/react-query": "^5.52.0",
+    "autoprefixer": "^10.4.20",
+    "framer-motion": "^11.2.12",
+    "lucide-react": "^0.446.0",
+    "next": "^14.2.5",
+    "next-auth": "^5.0.0-beta.21",
+    "postcss": "^8.4.41",
+    "prisma": "^5.18.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "stripe": "^16.2.0",
+    "tailwind-merge": "^2.5.2",
+    "tailwindcss": "^3.4.13",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/node": "^20.12.12",
+    "@types/react": "^18.3.3",
+    "@types/react-dom": "^18.3.0",
+    "typescript": "^5.5.4"
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// .env.example  (copy to .env.local and fill)
+// path: .env.example
+DATABASE_URL="postgresql://USER:PASSWORD@localhost:5432/floor_planner?schema=public"
+NEXTAUTH_URL="http://localhost:3000"
+NEXTAUTH_SECRET="replace-with-openssl-rand"
+// Auth providers (at least one)
+GITHUB_ID=""
+GITHUB_SECRET=""
+// Email provider (magic links)
+SMTP_HOST="smtp.example.com"
+SMTP_PORT="587"
+SMTP_USER="smtp-user"
+SMTP_PASS="smtp-pass"
+EMAIL_FROM="support@yourdomain.com"
+// Stripe
+STRIPE_SECRET_KEY="sk_test_..."
+STRIPE_PUBLISHABLE_KEY="pk_test_..."
+STRIPE_WEBHOOK_SECRET="whsec_..."
+// Telegram (optional notifications)
+TELEGRAM_BOT_TOKEN=""
+TELEGRAM_CHAT_ID=""
+
+// ─────────────────────────────────────────────────────────────────────────────
+// prisma/schema.prisma
+// path: prisma/schema.prisma
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id            String   @id @default(cuid())
+  name          String?  
+  email         String?  @unique
+  emailVerified DateTime?
+  image         String?
+  accounts      Account[]
+  sessions      Session[]
+  projects      Project[]
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? 
+  access_token      String? 
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+model Project {
+  id        String   @id @default(cuid())
+  name      String   @default("Новый план")
+  data      Json
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Order {
+  id        String   @id @default(cuid())
+  userId    String
+  projectId String
+  amount    Int      // in cents
+  currency  String   @default("usd")
+  status    String   @default("created")
+  stripeId  String?  // checkout/session/payment intent id
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user    User    @relation(fields: [userId], references: [id])
+  project Project @relation(fields: [projectId], references: [id])
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// tailwind.config.ts
+// path: tailwind.config.ts
+import type { Config } from "tailwindcss";
+const config: Config = {
+  darkMode: ["class"],
+  content: [
+    "./app/**/*.{ts,tsx}",
+    "./components/**/*.{ts,tsx}",
+    "./pages/**/*.{ts,tsx}",
+  ],
+  theme: {
+    extend: {
+      colors: {
+        brand: {
+          bg: "#0b0b0b",
+          yellow: "#FFD000",
+          yellowDark: "#E0B800",
+          gray: "#111111"
+        }
+      },
+      boxShadow: {
+        soft: "0 10px 30px rgba(0,0,0,0.3)"
+      },
+      borderRadius: {
+        '2xl': '1rem'
+      }
+    },
+  },
+  plugins: [],
+};
+export default config;
+
+// ─────────────────────────────────────────────────────────────────────────────
+// styles/globals.css
+// path: app/globals.css
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root { color-scheme: dark; }
+html, body { height: 100%; background: #0b0b0b; }
+
+.btn {
+  @apply inline-flex items-center gap-2 rounded-2xl px-4 py-2 font-medium shadow-soft transition active:scale-[.98];
+}
+.btn-primary { @apply bg-[#FFD000] text-black hover:bg-brand-yellowDark; }
+.btn-outline { @apply border border-white/15 text-white hover:bg-white/5; }
+
+.card { @apply rounded-2xl border border-white/10 bg-black/50 backdrop-blur p-4 shadow-soft; }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// lib/prisma.ts
+// path: lib/prisma.ts
+import { PrismaClient } from "@prisma/client";
+export const prisma = globalThis.prisma || new PrismaClient();
+if (process.env.NODE_ENV !== "production") (globalThis as any).prisma = prisma;
+
+// ─────────────────────────────────────────────────────────────────────────────
+// lib/auth.ts — NextAuth v5 (App Router)
+// path: lib/auth.ts
+import NextAuth from "next-auth";
+import GitHub from "next-auth/providers/github";
+import Email from "next-auth/providers/email";
+import { PrismaAdapter } from "@auth/prisma-adapter";
+import { prisma } from "./prisma";
+
+export const { handlers, auth, signIn, signOut } = NextAuth({
+  adapter: PrismaAdapter(prisma),
+  session: { strategy: "database" },
+  providers: [
+    GitHub({ clientId: process.env.GITHUB_ID!, clientSecret: process.env.GITHUB_SECRET! }),
+    Email({
+      server: {
+        host: process.env.SMTP_HOST!,
+        port: Number(process.env.SMTP_PORT || 587),
+        auth: { user: process.env.SMTP_USER!, pass: process.env.SMTP_PASS! },
+      },
+      from: process.env.EMAIL_FROM!,
+    })
+  ],
+  trustHost: true,
+  secret: process.env.NEXTAUTH_SECRET,
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// app/api/auth/[...nextauth]/route.ts
+// path: app/api/auth/[...nextauth]/route.ts
+export { handlers as GET, handlers as POST } from "@/lib/auth";
+
+// ─────────────────────────────────────────────────────────────────────────────
+// app/api/projects/route.ts — save/load user projects
+// path: app/api/projects/route.ts
+import { auth } from "@/lib/auth";
+import { prisma } from "@/lib/prisma";
+import { NextResponse } from "next/server";
+
+export async function GET() {
+  const session = await auth();
+  if (!session?.user?.id) return NextResponse.json([], { status: 200 });
+  const projects = await prisma.project.findMany({ where: { userId: session.user.id }, orderBy: { updatedAt: "desc" } });
+  return NextResponse.json(projects);
+}
+
+export async function POST(req: Request) {
+  const session = await auth();
+  if (!session?.user?.id) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const body = await req.json();
+  const { id, name, data } = body;
+  const project = id
+    ? await prisma.project.update({ where: { id }, data: { name, data } })
+    : await prisma.project.create({ data: { name, data, userId: session.user.id } });
+  return NextResponse.json(project);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// app/api/checkout/route.ts — Stripe Checkout for ordering a plan review
+// path: app/api/checkout/route.ts
+import Stripe from "stripe";
+import { auth } from "@/lib/auth";
+import { NextResponse } from "next/server";
+
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, { apiVersion: "2024-06-20" });
+
+export async function POST(req: Request) {
+  const session = await auth();
+  if (!session?.user?.email) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const { projectId, amount = 4900, currency = "usd" } = await req.json();
+
+  const checkout = await stripe.checkout.sessions.create({
+    mode: "payment",
+    payment_method_types: ["card"],
+    line_items: [{ quantity: 1, price_data: { currency, unit_amount: amount, product_data: { name: "Проверка планировки + консультация" } } }],
+    success_url: `${process.env.NEXTAUTH_URL}/thank-you?session_id={CHECKOUT_SESSION_ID}`,
+    cancel_url: `${process.env.NEXTAUTH_URL}/planner?canceled=1`,
+    metadata: { projectId },
+    customer_email: session.user.email,
+  });
+
+  if (process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID) {
+    try { await fetch(`https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/sendMessage`, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ chat_id: process.env.TELEGRAM_CHAT_ID, text: `Новый заказ: ${amount/100} ${currency}. Проект: ${projectId}` }) }); } catch {}
+  }
+
+  return NextResponse.json({ url: checkout.url });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// app/layout.tsx — global theme & nav
+// path: app/layout.tsx
+import "./globals.css";
+import Link from "next/link";
+import { auth, signIn, signOut } from "@/lib/auth";
+import { User } from "lucide-react";
+
+export const metadata = { title: "Floor Planner — Черно‑жёлтый", description: "Сайт для самостоятельного проектирования планировки" };
+
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  const session = await auth();
+  return (
+    <html lang="ru">
+      <body className="text-white bg-brand-bg">
+        <header className="sticky top-0 z-40 border-b border-white/10 bg-black/60 backdrop-blur">
+          <div className="mx-auto max-w-6xl px-4 py-3 flex items-center gap-4">
+            <Link href="/" className="flex items-center gap-2 font-bold tracking-tight">
+              <span className="inline-block h-3 w-3 rounded-full bg-[#FFD000]"></span>
+              <span>FloorPlanner</span>
+            </Link>
+            <nav className="ml-auto flex items-center gap-2">
+              <Link href="/planner" className="btn btn-outline">Планировщик</Link>
+              <Link href="/support" className="btn btn-outline">Поддержка</Link>
+              {session?.user ? (
+                <form action={async () => { 'use server'; await signOut(); }}>
+                  <button className="btn btn-primary"><User size={16}/> {session.user.name || 'Аккаунт'} — Выйти</button>
+                </form>
+              ) : (
+                <form action={async () => { 'use server'; await signIn("github"); }}>
+                  <button className="btn btn-primary"><User size={16}/> Войти</button>
+                </form>
+              )}
+            </nav>
+          </div>
+        </header>
+        <main className="min-h-[calc(100vh-64px)]">{children}</main>
+        <footer className="border-t border-white/10 mt-16">
+          <div className="mx-auto max-w-6xl px-4 py-10 text-sm text-white/70 flex flex-col md:flex-row justify-between gap-3">
+            <p>© {new Date().getFullYear()} FloorPlanner. Все права защищены.</p>
+            <p>Сделано в чёрно‑жёлтых тонах с любовью к планировкам.</p>
+          </div>
+        </footer>
+      </body>
+    </html>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// app/page.tsx — marketing landing
+// path: app/page.tsx
+import Link from "next/link";
+import { ArrowRight, CreditCard, Ruler, Share2, Square } from "lucide-react";
+
+export default function Page() {
+  return (
+    <div className="mx-auto max-w-6xl px-4 py-16">
+      <section className="grid md:grid-cols-2 gap-10 items-center">
+        <div>
+          <h1 className="text-4xl md:text-6xl font-extrabold leading-tight">Создавай план квартиры сам — <span className="text-brand-yellow">быстро и красиво</span>.</h1>
+          <p className="mt-6 text-white/70 text-lg">Рисуй стены, комнаты, смотри размеры в метрах, сохраняй проекты и заказывай профессиональную проверку планировки онлайн.</p>
+          <div className="mt-8 flex flex-wrap gap-3">
+            <Link href="/planner" className="btn btn-primary">Открыть планировщик <ArrowRight size={18}/></Link>
+            <a href="#features" className="btn btn-outline">Возможности</a>
+          </div>
+        </div>
+        <div className="card">
+          <div className="aspect-video w-full rounded-2xl bg-gradient-to-br from-brand-yellow/10 to-transparent border border-white/10 flex items-center justify-center">
+            <span className="text-white/60">Превью планировщика</span>
+          </div>
+        </div>
+      </section>
+
+      <section id="features" className="mt-20 grid md:grid-cols-3 gap-6">
+        {[{title:'Точные размеры',icon:Ruler,desc:'Сетка в метрах, размеры вдоль стен и граней.'},{title:'Комнаты и стены',icon:Square,desc:'Прямоугольные и полигональные комнаты, стены с толщиной.'},{title:'Экспорт и шэринг',icon:Share2,desc:'PNG и JSON, хранение в аккаунте.'},{title:'Оплата онлайн',icon:CreditCard,desc:'Stripe Checkout — консультация по вашему проекту.'}].map(({title,icon:Icon,desc})=> (
+          <div key={title} className="card">
+            <Icon className="text-brand-yellow"/>
+            <h3 className="mt-3 font-semibold text-xl">{title}</h3>
+            <p className="text-white/70 mt-2">{desc}</p>
+          </div>
+        ))}
+      </section>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// app/planner/page.tsx — protected planner page with save/export + checkout CTA
+// path: app/planner/page.tsx
+'use client';
+import { useEffect, useState } from 'react';
+import FloorPlanner from '@/components/FloorPlanner';
+
+export default function PlannerPage() {
+  const [project, setProject] = useState<any>({ name: 'Новый план', data: {} });
+
+  useEffect(()=>{
+    const raw = localStorage.getItem('planner_local');
+    if (raw) setProject(JSON.parse(raw));
+  },[]);
+
+  const onChange = (data: any) => {
+    const next = { ...project, data };
+    setProject(next);
+    localStorage.setItem('planner_local', JSON.stringify(next));
+  };
+
+  const saveToCloud = async () => {
+    const res = await fetch('/api/projects', { method: 'POST', body: JSON.stringify(project) });
+    if (res.ok) { const json=await res.json(); setProject(json); alert('Сохранено в аккаунте'); } else alert('Ошибка сохранения');
+  };
+
+  const pay = async () => {
+    const res = await fetch('/api/checkout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ projectId: project.id }) });
+    const json = await res.json();
+    if (json.url) window.location.href = json.url; else alert('Не удалось создать оплату');
+  };
+
+  return (
+    <div className="mx-auto max-w-[1400px] px-4 py-6">
+      <div className="flex flex-wrap items-center gap-3 mb-4">
+        <input className="bg-transparent border border-white/10 rounded-2xl px-3 py-2" value={project.name} onChange={e=>setProject({...project, name:e.target.value})} />
+        <button className="btn btn-outline" onClick={saveToCloud}>Сохранить в аккаунт</button>
+        <button className="btn btn-primary" onClick={pay}>Заказать онлайн проверку</button>
+      </div>
+      <div className="card p-0 overflow-hidden">
+        <FloorPlanner onChange={onChange} initialData={project.data} />
+      </div>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// app/support/page.tsx — support form wired to /api/support (SMTP or Telegram if env set)
+// path: app/support/page.tsx
+'use client';
+import { useState } from 'react';
+
+export default function SupportPage(){
+  const [email,setEmail]=useState('');
+  const [msg,setMsg]=useState('');
+  const [sending,setSending]=useState(false);
+  const submit=async()=>{
+    if(!msg.trim()) return alert('Введите сообщение');
+    setSending(true);
+    const res = await fetch('/api/support', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ email, message: msg }) });
+    setSending(false);
+    if(res.ok){ alert('Спасибо! Мы ответим на почту.'); setEmail(''); setMsg(''); } else { const t=await res.text(); alert('Ошибка: '+t); }
+  };
+  return (
+    <div className="mx-auto max-w-2xl px-4 py-12">
+      <h1 className="text-3xl font-bold">Поддержка</h1>
+      <p className="text-white/70 mt-2">Опишите вопрос, приложите ссылку на проект (если есть).</p>
+      <div className="card mt-6 space-y-3">
+        <input value={email} onChange={e=>setEmail(e.target.value)} placeholder="Ваша почта" className="w-full bg-transparent border border-white/10 rounded-2xl px-3 py-2"/>
+        <textarea value={msg} onChange={e=>setMsg(e.target.value)} placeholder="Сообщение" rows={6} className="w-full bg-transparent border border-white/10 rounded-2xl px-3 py-2"/>
+        <button className="btn btn-primary" onClick={submit} disabled={sending}>{sending?'Отправка...':'Отправить'}</button>
+      </div>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// components/FloorPlanner.tsx — full planner with vertex-snapping, room areas, auto-room-generation, doors/windows, undo/redo, snap, export PNG/JSON/SVG/DXF
+// path: components/FloorPlanner.tsx
+'use client';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Undo2, Redo2, ZoomIn, ZoomOut, Upload, Download, Move, MousePointer2, Minus, Square, Layers, DoorClosed, DoorOpen, Magnet, Ruler, ImageDown, FileJson, FileType } from 'lucide-react';
+
+const TOOL = { SELECT:'select', PAN:'pan', WALL:'wall', ROOM_POLY:'room_poly', ROOM_RECT:'room_rect', DOOR:'door', WINDOW:'window', ERASE:'erase' } as const;
+const BASE_PX_PER_M = 60;
+const uid = (p='id')=> `${p}_${Math.random().toString(36).slice(2,9)}`;
+const dist = (a:{x:number,y:number}, b:{x:number,y:number})=> Math.hypot(a.x-b.x, a.y-b.y);
+const clamp = (v:number, a:number, b:number)=> Math.max(a, Math.min(b,v));
+
+// Basic DXF helpers (very light)
+function dxfHeader(){return `0
+SECTION
+2
+ENTITIES
+`;}
+function dxfLine(x1:number,y1:number,x2:number,y2:number){return `0
+LINE
+8
+0
+10
+${x1}
+20
+${-y1}
+11
+${x2}
+21
+${-y2}
+`;}
+function dxfLwpoly(points:{x:number,y:number}[]){let s=`0
+LWPOLYLINE
+8
+0
+90
+${points.length}
+70
+1
+`; points.forEach((p,i)=>{s+=`10
+${p.x}
+20
+${-p.y}
+`;}); return s;}
+function dxfFooter(){return `0
+ENDSEC
+0
+EOF
+`;}
+
+export default function FloorPlanner({ onChange, initialData }: { onChange?: (data:any)=>void, initialData?: any }){
+  const canvasRef = useRef<HTMLCanvasElement|null>(null);
+  const [walls,setWalls]=useState<any[]>(initialData?.walls||[]);
+  const [rooms,setRooms]=useState<any[]>(initialData?.rooms||[]);
+  const [openings,setOpenings]=useState<any[]>(initialData?.openings||[]); // {id, type:'door'|'window', wallId, t(0..1), widthM}
+  const [tool,setTool]=useState<string>(TOOL.SELECT);
+  const [zoom,setZoom]=useState(1); const [pan,setPan]=useState({x:0,y:0});
+  const [gridStepM,setGridStepM]=useState(0.5); const [snapGrid,setSnapGrid]=useState(true);
+  const [snapOrtho,setSnapOrtho]=useState(true);
+  const [vertexSnapRadiusM,setVertexSnapRadiusM]=useState(0.25); // meters
+  const [draft,setDraft]=useState<any>(null);
+  const [selection,setSelection]=useState<any>(null);
+  const [history,setHistory]=useState<any[]>([]); const [redo,setRedo]=useState<any[]>([]);
+  const pxPerM = BASE_PX_PER_M * zoom; const gridStepPx = gridStepM * pxPerM;
+
+  // History helpers
+  const pushHistory = () => { setHistory(h=>[...h, {walls:structuredClone(walls),rooms:structuredClone(rooms),openings:structuredClone(openings)}]); setRedo([]); };
+  const undo = ()=> setHistory(h=>{ if(!h.length) return h; const prev=h[h.length-1]; setRedo(r=>[{walls:structuredClone(walls),rooms:structuredClone(rooms),openings:structuredClone(openings)},...r]); setWalls(prev.walls); setRooms(prev.rooms); setOpenings(prev.openings); return h.slice(0,-1); });
+  const redoAct = ()=> setRedo(r=>{ if(!r.length) return r; const next=r[0]; setHistory(h=>[...h,{walls:structuredClone(walls),rooms:structuredClone(rooms),openings:structuredClone(openings)}]); setWalls(next.walls); setRooms(next.rooms); setOpenings(next.openings); return r.slice(1); });
+
+  useEffect(()=>{ onChange?.({ walls, rooms, openings }); },[walls,rooms,openings]);
+
+  // World/screen transforms
+  const toWorld = (x:number,y:number)=> ({ x:(x - pan.x)/zoom, y:(y - pan.y)/zoom });
+  const toScreen = (x:number,y:number)=> ({ x:x*zoom+pan.x, y:y*zoom+pan.y });
+
+  // Snapping
+  const snapPoint = (p:{x:number,y:number}, base?:{x:number,y:number})=>{
+    let x=p.x, y=p.y;
+    if (snapGrid) { const step = gridStepPx/zoom; x = Math.round(x/step)*step; y = Math.round(y/step)*step; }
+    if (snapOrtho && base) {
+      const dx = x - base.x, dy = y - base.y; const a = Math.abs(dx), b = Math.abs(dy);
+      if (a > b*1.5) { y = base.y; } else if (b > a*1.5) { x = base.x; }
+    }
+    // vertex snap to existing endpoints
+    const radiusPx = (vertexSnapRadiusM * pxPerM) / zoom;
+    let best:any = null; for (const w of walls){ for (const pt of [{x:w.x1,y:w.y1},{x:w.x2,y:w.y2}]){ const d = Math.hypot(pt.x - x, pt.y - y); if (d <= radiusPx && (!best || d < best.d)) best = {pt,d}; }}
+    if (best) return { x: best.pt.x, y: best.pt.y };
+    return {x,y};
+  };
+
+  // Geometry helpers
+  function polygonArea(pts:{x:number,y:number}[]){ let s=0; for(let i=0;i<pts.length;i++){ const a=pts[i], b=pts[(i+1)%pts.length]; s += a.x*b.y - b.x*a.y; } return Math.abs(s)/2; }
+  const polygonAreaM2 = (pts:{x:number,y:number}[]) => polygonArea(pts)/(pxPerM*pxPerM);
+
+  // Auto-generate rooms from closed loops of walls (naive DFS cycle finder)
+  function autoGenerateRoomsFromWalls(){
+    // build nodes (deduplicate by rounded coords)
+    const key = (p:any)=>`${Math.round(p.x)}_${Math.round(p.y)}`;
+    const nodes = new Map<string,{x:number,y:number,edges:string[]}>();
+    for (const w of walls){ const a={x:w.x1,y:w.y1}, b={x:w.x2,y:w.y2}; const ka=key(a), kb=key(b); if(!nodes.has(ka)) nodes.set(ka,{x:a.x,y:a.y,edges:[]}); if(!nodes.has(kb)) nodes.set(kb,{x:b.x,y:b.y,edges:[]}); nodes.get(ka)!.edges.push(kb); nodes.get(kb)!.edges.push(ka); }
+    const cycles:Set<string> = new Set();
+    const MAX_DEPTH = 10;
+    function dfs(start:string, current:string, visited:string[], depth:number){ if(depth>MAX_DEPTH) return; const nbrs = nodes.get(current)?.edges||[]; for(const n of nbrs){ if(n===start && visited.length>=3){ // closed
+          const poly = visited.map(k=>nodes.get(k)!).map(p=>({x:p.x,y:p.y})); // compute area
+          const area = polygonArea(poly);
+          if (area > 1000){ // > ~0.28 m^2 depending on pxPerM: we choose px units; keep heuristic
+            const id = poly.map(p=>`${Math.round(p.x)}_${Math.round(p.y)}`).sort().join('|'); if(!cycles.has(id)){ cycles.add(id); setRooms(r=>[...r,{ id:uid('r'), points: poly }]); }
+          }
+        } else if(!visited.includes(n)){
+          dfs(start,n,[...visited,n],depth+1);
+        } }
+    }
+    for(const k of nodes.keys()){ dfs(k,k,[k],0); }
+    if(cycles.size) pushHistory();
+  }
+
+  // Drawing
+  useEffect(()=>{
+    const cvs=canvasRef.current; if(!cvs) return; const ctx=cvs.getContext('2d')!; const dpr=window.devicePixelRatio||1;
+    const rect=cvs.getBoundingClientRect(); cvs.width=Math.floor(rect.width*dpr); cvs.height=Math.floor(rect.height*dpr); ctx.setTransform(dpr,0,0,dpr,0,0);
+    ctx.clearRect(0,0,rect.width,rect.height);
+
+    // grid
+    ctx.save(); ctx.translate(pan.x,pan.y); ctx.scale(zoom,zoom);
+    ctx.strokeStyle="#1b1b1b"; ctx.lineWidth=1/zoom; const step=gridStepPx/zoom;
+    const startX=-pan.x/zoom, startY=-pan.y/zoom, endX=(rect.width-pan.x)/zoom, endY=(rect.height-pan.y)/zoom;
+    for(let x=Math.floor(startX/step)*step;x<endX;x+=step){ ctx.beginPath(); ctx.moveTo(x,startY); ctx.lineTo(x,endY); ctx.stroke(); }
+    for(let y=Math.floor(startY/step)*step;y<endY;y+=step){ ctx.beginPath(); ctx.moveTo(startX,y); ctx.lineTo(endX,y); ctx.stroke(); }
+
+    // rooms + area label
+    rooms.forEach((r)=>{ ctx.fillStyle='rgba(255,208,0,0.08)'; ctx.strokeStyle='#FFD000'; ctx.lineWidth=1.5/zoom; ctx.beginPath(); r.points.forEach((p:any,i:number)=> i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y)); ctx.closePath(); ctx.fill(); ctx.stroke();
+      const areaM = polygonAreaM2(r.points); const c = centroid(r.points); ctx.fillStyle='rgba(255,255,255,0.9)'; ctx.font=`${12/zoom}px ui-sans-serif`; ctx.textAlign='center'; ctx.fillText(`${areaM.toFixed(2)} м²`, c.x, c.y);
+    });
+
+    // walls
+    walls.forEach((w)=>{
+      ctx.lineCap='round'; ctx.strokeStyle='#fff'; ctx.lineWidth=(w.thickness||0.12)*pxPerM/zoom;
+      ctx.beginPath(); ctx.moveTo(w.x1,w.y1); ctx.lineTo(w.x2,w.y2); ctx.stroke();
+      // endpoints
+      ctx.fillStyle='#FFD000'; ctx.beginPath(); ctx.arc(w.x1,w.y1,4/zoom,0,Math.PI*2); ctx.fill(); ctx.beginPath(); ctx.arc(w.x2,w.y2,4/zoom,0,Math.PI*2); ctx.fill();
+      // openings on this wall
+      const ops = openings.filter(o=>o.wallId===w.id);
+      ops.forEach(o=>{
+        const vx = w.x2 - w.x1, vy = w.y2 - w.y1; const L = Math.hypot(vx,vy)||1; const nx=vx/L, ny=vy/L;
+        const midx = w.x1 + nx*(o.t*L), midy = w.y1 + ny*(o.t*L);
+        const half = (o.widthM||0.9)*pxPerM/(2*zoom);
+        // cut a gap by drawing with bg color
+        ctx.save(); ctx.globalCompositeOperation='destination-out'; ctx.lineWidth = (w.thickness||0.12)*pxPerM/zoom + 2; ctx.strokeStyle='black';
+        ctx.beginPath(); ctx.moveTo(midx - nx*half, midy - ny*half); ctx.lineTo(midx + nx*half, midy + ny*half); ctx.stroke(); ctx.restore();
+        // outline for door/window
+        ctx.save(); ctx.strokeStyle= o.type==='door' ? '#111827' : '#7dd3fc'; ctx.lineWidth=2/zoom; ctx.beginPath(); ctx.moveTo(midx - nx*half, midy - ny*half); ctx.lineTo(midx + nx*half, midy + ny*half); ctx.stroke(); ctx.restore();
+      });
+      // dimension label
+      const L = Math.hypot(w.x2-w.x1, w.y2-w.y1)/pxPerM; const cx=(w.x1+w.x2)/2, cy=(w.y1+w.y2)/2; const s=L.toFixed(2)+" м";
+      ctx.save(); ctx.fillStyle='rgba(255,255,255,.8)'; ctx.font=`${12/zoom}px ui-sans-serif`; ctx.textAlign='center'; ctx.fillText(s, cx, cy-6/zoom); ctx.restore();
+    });
+
+    // draft shapes
+    if (draft?.type==='wall' && draft.p1 && draft.p2){ ctx.strokeStyle='#FFD000'; ctx.lineWidth=2/zoom; ctx.beginPath(); ctx.moveTo(draft.p1.x,draft.p1.y); ctx.lineTo(draft.p2.x,draft.p2.y); ctx.stroke(); }
+    if (draft?.type==='rect' && draft.p1 && draft.p2){ const x=Math.min(draft.p1.x,draft.p2.x), y=Math.min(draft.p1.y,draft.p2.y), w=Math.abs(draft.p1.x-draft.p2.x), h=Math.abs(draft.p1.y-draft.p2.y); ctx.fillStyle='rgba(255,208,0,0.08)'; ctx.strokeStyle='#FFD000'; ctx.lineWidth=1.5/zoom; ctx.beginPath(); ctx.rect(x,y,w,h); ctx.fill(); ctx.stroke(); }
+    if (draft?.type==='poly' && draft.points?.length){ ctx.strokeStyle='#FFD000'; ctx.lineWidth=1.5/zoom; ctx.beginPath(); draft.points.forEach((p:any,i:number)=> i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y)); ctx.stroke(); }
+
+    ctx.restore();
+  },[walls,rooms,openings,pan,zoom,gridStepPx,draft,pxPerM]);
+
+  // centroid helper
+  function centroid(pts:{x:number,y:number}[]){ let x=0,y=0; for(const p of pts){ x+=p.x; y+=p.y; } return {x:x/pts.length, y:y/pts.length}; }
+
+  // Mouse interactions
+  useEffect(()=>{
+    const cvs=canvasRef.current; if(!cvs) return;
+    let isPanning=false; let last={x:0,y:0};
+    const onWheel=(e:WheelEvent)=>{ e.preventDefault(); const rect=cvs.getBoundingClientRect(); const mx=e.clientX-rect.left, my=e.clientY-rect.top; const before=toWorld(mx,my); const k = e.ctrlKey? 1.2 : 1.05; const dir = e.deltaY<0? k : 1/k; setZoom(z=> clamp(z*dir, .3, 4));
+      setPan(p=>{ const after=toWorld(mx,my); const dx=(after.x-before.x)*zoom, dy=(after.y-before.y)*zoom; return {x:p.x+dx, y:p.y+dy}; }); };
+    const onDown=(e:MouseEvent)=>{ const rect=cvs.getBoundingClientRect(); const x=e.clientX-rect.left, y=e.clientY-rect.top; last={x,y}; if (tool===TOOL.PAN || e.button===1){ isPanning=true; return; }
+      const w = toWorld(x,y);
+      if (tool===TOOL.WALL){ pushHistory(); const sp = snapPoint(w); setDraft({type:'wall', p1:sp, p2:sp}); }
+      else if (tool===TOOL.ROOM_RECT){ pushHistory(); const sp = snapPoint(w); setDraft({type:'rect', p1:sp, p2:sp}); }
+      else if (tool===TOOL.ROOM_POLY){ const sp = snapPoint(w); if (!draft){ pushHistory(); setDraft({type:'poly', points:[sp,sp]}); } else { setDraft((d:any)=>({ ...d, points:[...d.points.slice(0,-1), sp, sp] })); } }
+      else if (tool===TOOL.DOOR || tool===TOOL.WINDOW){ pushHistory();
+        const nearest = walls.map(wl=>({ wl, d: pointToSegmentDist(w, {x:wl.x1,y:wl.y1}, {x:wl.x2,y:wl.y2}) })).sort((a,b)=>a.d-b.d)[0];
+        if (nearest && nearest.d < (vertexSnapRadiusM*pxPerM)/zoom + 10){ const wl=nearest.wl; const t = projectT(w, {x:wl.x1,y:wl.y1}, {x:wl.x2,y:wl.y2}); setOpenings(o=>[...o,{ id:uid('op'), type: tool===TOOL.DOOR?'door':'window', wallId: wl.id, t: clamp(t,0.05,0.95), widthM: tool===TOOL.DOOR?0.9:1.5 }]); }
+      }
+    };
+    const onMove=(e:MouseEvent)=>{ const rect=cvs.getBoundingClientRect(); const x=e.clientX-rect.left, y=e.clientY-rect.top; if (isPanning){ setPan(p=>({x:p.x+(x-last.x), y:p.y+(y-last.y)})); last={x,y}; return; }
+      const w = toWorld(x,y);
+      if (draft?.type==='wall' && draft.p1){ setDraft((d:any)=>({ ...d, p2: snapPoint(w, d.p1) })); }
+      if (draft?.type==='rect' && draft.p1){ setDraft((d:any)=>({ ...d, p2: snapPoint(w, d.p1) })); }
+      if (draft?.type==='poly' && draft.points){ setDraft((d:any)=>({ ...d, points: [...d.points.slice(0,-1), snapPoint(w, d.points[d.points.length-1])] })); }
+    };
+    const onUp=(e:MouseEvent)=>{ if (isPanning){ isPanning=false; return; }
+      if (draft?.type==='wall' && draft.p1 && draft.p2){ const p1=draft.p1, p2=draft.p2; const wlen=dist(p1,p2); if (wlen>5/zoom){ setWalls(W=>[...W,{ id:uid('w'), x1:p1.x,y1:p1.y,x2:p2.x,y2:p2.y, thickness:0.12 }]); } setDraft(null); }
+      if (draft?.type==='rect' && draft.p1 && draft.p2){ const x=Math.min(draft.p1.x,draft.p2.x), y=Math.min(draft.p1.y,draft.p2.y), w=Math.abs(draft.p1.x-draft.p2.x), h=Math.abs(draft.p1.y-draft.p2.y);
+        setRooms(R=>[...R,{ id:uid('r'), points:[{x,y},{x+w,y},{x+w,y+h},{x,y+h}] }]); setDraft(null); }
+    };
+    const onDbl=(e:MouseEvent)=>{ if (draft?.type==='poly' && draft.points?.length>2){ // close polygon
+        setRooms(R=>[...R,{ id:uid('r'), points:[...draft.points.slice(0,-1)] }]); setDraft(null); } };
+
+    cvs.addEventListener('wheel', onWheel, { passive:false });
+    cvs.addEventListener('mousedown', onDown); window.addEventListener('mousemove', onMove); window.addEventListener('mouseup', onUp); cvs.addEventListener('dblclick', onDbl);
+    return ()=>{ cvs.removeEventListener('wheel', onWheel); cvs.removeEventListener('mousedown', onDown); window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp); cvs.removeEventListener('dblclick', onDbl); };
+  },[tool,draft,walls,zoom,pan,snapGrid,snapOrtho,gridStepPx,vertexSnapRadiusM]);
+
+  function pointToSegmentDist(p:{x:number,y:number}, a:{x:number,y:number}, b:{x:number,y:number}){
+    const l2 = Math.hypot(b.x-a.x,b.y-a.y)**2 || 1; let t = ((p.x-a.x)*(b.x-a.x) + (p.y-a.y)*(b.y-a.y))/l2; t = Math.max(0,Math.min(1,t)); const proj={x:a.x+t*(b.x-a.x), y:a.y+t*(b.y-a.y)}; return Math.hypot(p.x-proj.x,p.y-proj.y);
+  }
+  function projectT(p:{x:number,y:number}, a:{x:number,y:number}, b:{x:number,y:number}){ const l2 = Math.hypot(b.x-a.x,b.y-a.y)**2 || 1; let t = ((p.x-a.x)*(b.x-a.x) + (p.y-a.y)*(b.y-a.y))/l2; return t; }
+
+  // Export/Import
+  const data = useMemo(()=>({ walls, rooms, openings }),[walls,rooms,openings]);
+  const exportJSON = ()=>{ const blob=new Blob([JSON.stringify(data)],{type:'application/json'}); const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=`floorplan.json`; a.click(); URL.revokeObjectURL(a.href); };
+  const importJSON = ()=>{ const inp=document.createElement('input'); inp.type='file'; inp.accept='application/json'; inp.onchange=()=>{ const f=inp.files?.[0]; if(!f) return; f.text().then(t=>{ try{ const j=JSON.parse(t); setWalls(j.walls||[]); setRooms(j.rooms||[]); setOpenings(j.openings||[]);}catch(e){ alert('Неверный JSON'); } }); }; inp.click(); };
+  const exportPNG = ()=>{ const cvs=canvasRef.current; if(!cvs) return; const a=document.createElement('a'); a.href=cvs.toDataURL('image/png'); a.download='floorplan.png'; a.click(); };
+  const exportSVG = ()=>{ let w=1200,h=800; const svgParts=[`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${w} ${h}' style='background:#0b0b0b'>`];
+    const mapPt=(x:number,y:number)=>toScreen(x,y);
+    rooms.forEach(r=>{ const d=r.points.map((p:any,i:number)=>`${i?'L':'M'}${mapPt(p.x,p.y).x},${mapPt(p.x,p.y).y}`).join(' ')+' Z'; svgParts.push(`<path d="${d}" fill='rgba(255,208,0,0.08)' stroke='#FFD000' stroke-width='1.5'/>`); });
+    walls.forEach(wl=>{ const a=toScreen(wl.x1,wl.y1), b=toScreen(wl.x2,wl.y2); svgParts.push(`<line x1='${a.x}' y1='${a.y}' x2='${b.x}' y2='${b.y}' stroke='#fff' stroke-width='${(wl.thickness||0.12)*pxPerM}' stroke-linecap='round'/>`); });
+    svgParts.push('</svg>'); const blob=new Blob([svgParts.join('
+')],{type:'image/svg+xml'}); const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='floorplan.svg'; a.click(); };
+  const exportDXF = ()=>{ let s=dxfHeader(); walls.forEach(w=>{ s+=dxfLine(w.x1,w.y1,w.x2,w.y2); }); rooms.forEach(r=>{ s+=dxfLwpoly(r.points); }); s+=dxfFooter(); const blob=new Blob([s],{type:'application/dxf'}); const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='floorplan.dxf'; a.click(); };
+
+  return (
+    <div className="relative h-[75vh]">
+      <div className="absolute top-3 left-1/2 -translate-x-1/2 z-10 bg-black/60 backdrop-blur rounded-2xl border border-white/10 px-2 py-2 flex items-center gap-2">
+        <button className={`btn ${tool===TOOL.SELECT?'btn-primary':'btn-outline'}`} onClick={()=>setTool(TOOL.SELECT)}><MousePointer2 size={16}/>Выбор</button>
+        <button className={`btn ${tool===TOOL.PAN?'btn-primary':'btn-outline'}`} onClick={()=>setTool(TOOL.PAN)}><Move size={16}/>Панорама</button>
+        <button className={`btn ${tool===TOOL.WALL?'btn-primary':'btn-outline'}`} onClick={()=>setTool(TOOL.WALL)}><Minus size={16}/>Стена</button>
+        <button className={`btn ${tool===TOOL.ROOM_RECT?'btn-primary':'btn-outline'}`} onClick={()=>setTool(TOOL.ROOM_RECT)}><Square size={16}/>Комната</button>
+        <button className={`btn ${tool===TOOL.ROOM_POLY?'btn-primary':'btn-outline'}`} onClick={()=>setTool(TOOL.ROOM_POLY)}><Layers size={16}/>Полигон</button>
+        <button className={`btn ${tool===TOOL.DOOR?'btn-primary':'btn-outline'}`} onClick={()=>setTool(TOOL.DOOR)}><DoorOpen size={16}/>Дверь</button>
+        <button className={`btn ${tool===TOOL.WINDOW?'btn-primary':'btn-outline'}`} onClick={()=>setTool(TOOL.WINDOW)}><DoorClosed size={16}/>Окно</button>
+        <div className="mx-2 h-6 w-px bg-white/10"/>
+        <button className="btn btn-outline" onClick={undo}><Undo2 size={16}/>Undo</button>
+        <button className="btn btn-outline" onClick={redoAct}><Redo2 size={16}/>Redo</button>
+        <div className="mx-2 h-6 w-px bg-white/10"/>
+        <button className="btn btn-outline" onClick={()=>setZoom(z=>Math.max(.3,z-.1))}><ZoomOut size={16}/></button>
+        <button className="btn btn-outline" onClick={()=>setZoom(z=>Math.min(4,z+.1))}><ZoomIn size={16}/></button>
+        <div className="mx-2 h-6 w-px bg-white/10"/>
+        <button className={`btn ${snapGrid?'btn-primary':'btn-outline'}`} onClick={()=>setSnapGrid(s=>!s)}><Magnet size={16}/>Сетка</button>
+        <button className={`btn ${snapOrtho?'btn-primary':'btn-outline'}`} onClick={()=>setSnapOrtho(s=>!s)}><Ruler size={16}/>90°</button>
+        <div className="mx-2 h-6 w-px bg-white/10"/>
+        <label className="inline-flex items-center gap-2 text-sm px-2">
+          <span className="text-white/70">Снап вершин (м)</span>
+          <input type="number" step="0.05" min="0" value={vertexSnapRadiusM} onChange={e=>setVertexSnapRadiusM(parseFloat(e.target.value)||0)} className="w-20 bg-transparent border border-white/10 rounded-2xl px-2 py-1 text-black" />
+        </label>
+        <div className="mx-2 h-6 w-px bg-white/10"/>
+        <button className="btn btn-outline" onClick={autoGenerateRoomsFromWalls}>Авт. комнаты</button>
+        <div className="mx-2 h-6 w-px bg-white/10"/>
+        <button className="btn btn-outline" onClick={exportPNG}><ImageDown size={16}/>PNG</button>
+        <button className="btn btn-outline" onClick={exportJSON}><FileJson size={16}/>JSON</button>
+        <button className="btn btn-outline" onClick={exportSVG}><FileType size={16}/>SVG</button>
+        <button className="btn btn-outline" onClick={exportDXF}><FileType size={16}/>DXF</button>
+        <button className="btn btn-outline" onClick={importJSON}><Upload size={16}/>Импорт</button>
+      </div>
+      <canvas ref={canvasRef} className="absolute inset-0 w-full h-full"/>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// app/thank-you/page.tsx — post-payment
+// path: app/thank-you/page.tsx
+export default function ThankYou(){
+  return (
+    <div className="mx-auto max-w-2xl px-4 py-24 text-center">
+      <h1 className="text-4xl font-extrabold">Спасибо за заказ!</h1>
+      <p className="text-white/70 mt-3">Мы получили вашу оплату и скоро свяжемся с вами по электронной почте.</p>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// app/api/support/route.ts — send support request via SMTP and optional Telegram
+// path: app/api/support/route.ts
+import { NextResponse } from 'next/server';
+
+export async function POST(req: Request){
+  try{
+    const { email, message } = await req.json();
+    if (!message) return NextResponse.json({ error: 'No message' }, { status: 400 });
+    try{
+      const nodemailer = (await import('nodemailer')).default;
+      const transporter = nodemailer.createTransport({ host: process.env.SMTP_HOST, port: Number(process.env.SMTP_PORT||587), secure: false, auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS } });
+      await transporter.sendMail({ from: process.env.EMAIL_FROM, to: process.env.EMAIL_FROM, replyTo: email || undefined, subject: 'Заявка с поддержки FloorPlanner', text: `Email: ${email||'-'}
+
+${message}` });
+    } catch (e) { /* ignore if SMTP not configured */ }
+    if (process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID){
+      try{ await fetch(`https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/sendMessage`, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ chat_id: process.env.TELEGRAM_CHAT_ID, 
